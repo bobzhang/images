@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Install MoonBit (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-ExecutionPolicy RemoteSigned -Scope CurrentUser; irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
+          "C:\Users\runneradmin\.moon\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Setup MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: MoonBit version
+        run: moon version --all
+
+      - name: Check all targets
+        run: moon check --target all --deny-warn
+
+      - name: Test all targets (debug)
+        run: moon test --target all --deny-warn
+
+      - name: Test all targets (release)
+        run: moon test --target all --release --deny-warn
+
+      - name: Check .mbti and formatting
+        if: runner.os == 'Linux'
+        run: |
+          moon info
+          moon fmt
+          git diff --exit-code
+
+      - name: Check packaged module
+        if: runner.os == 'Linux'
+        run: |
+          moon package --target-dir _build/package-check
+          unzip -q _build/package-check/publish/*.zip -d _build/package-check/extracted
+          moon -C _build/package-check/extracted check --target all --deny-warn
