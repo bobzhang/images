@@ -13,8 +13,13 @@
 // limitations under the License.
 
 ///|
-/// Build the 256-color Plan 9 palette matching Go's `image/color/palette.Plan9`.
-pub fn plan9() -> @color.Palette {
+let cached_plan9 : @color.Palette = build_plan9()
+
+///|
+let cached_websafe : @color.Palette = build_websafe()
+
+///|
+fn build_plan9() -> @color.Palette {
   let entries : FixedArray[@color.RGBA] = FixedArray::make(256, {
     r: b'\x00',
     g: b'\x00',
@@ -61,8 +66,13 @@ pub fn plan9() -> @color.Palette {
 }
 
 ///|
-/// Build the 216-color WebSafe palette matching Go's `image/color/palette.WebSafe`.
-pub fn websafe() -> @color.Palette {
+/// Return the 256-color Plan 9 palette matching Go's `image/color/palette.Plan9`.
+pub fn plan9() -> @color.Palette {
+  cached_plan9
+}
+
+///|
+fn build_websafe() -> @color.Palette {
   let out : Array[@color.RGBA] = Array(capacity=216)
   for r = 0; r < 6; r = r + 1 {
     for g = 0; g < 6; g = g + 1 {
@@ -77,4 +87,10 @@ pub fn websafe() -> @color.Palette {
     }
   }
   @color.Palette::from_rgba(out)
+}
+
+///|
+/// Return the 216-color WebSafe palette matching Go's `image/color/palette.WebSafe`.
+pub fn websafe() -> @color.Palette {
+  cached_websafe
 }

@@ -44,26 +44,26 @@ fn choose_filter(
   let c3 = cr[3]
   let c4 = cr[4]
   // Up
-  let mut sum = 0
+  let mut sum : Int64 = 0L
   for i = 0; i < n; i = i + 1 {
     let v = ((c0[i].to_int() - pr[i].to_int()) & 0xFF).to_byte()
     c2[i] = v
-    sum += abs8(v)
+    sum += abs8(v).to_int64()
   }
   let mut best = sum
   let mut best_ft = FT_UP
   // Paeth
-  sum = 0
+  sum = 0L
   for i = 0; i < bpp; i = i + 1 {
     let v = ((c0[i].to_int() - pr[i].to_int()) & 0xFF).to_byte()
     c4[i] = v
-    sum += abs8(v)
+    sum += abs8(v).to_int64()
   }
   for i = bpp; i < n; i = i + 1 {
     let pred = paeth(c0[i - bpp], pr[i], pr[i - bpp]).to_int()
     let v = ((c0[i].to_int() - pred) & 0xFF).to_byte()
     c4[i] = v
-    sum += abs8(v)
+    sum += abs8(v).to_int64()
     if sum >= best {
       break
     }
@@ -73,9 +73,9 @@ fn choose_filter(
     best_ft = FT_PAETH
   }
   // None
-  sum = 0
+  sum = 0L
   for i = 0; i < n; i = i + 1 {
-    sum += abs8(c0[i])
+    sum += abs8(c0[i]).to_int64()
     if sum >= best {
       break
     }
@@ -85,15 +85,15 @@ fn choose_filter(
     best_ft = FT_NONE
   }
   // Sub
-  sum = 0
+  sum = 0L
   for i = 0; i < bpp; i = i + 1 {
     c1[i] = c0[i]
-    sum += abs8(c1[i])
+    sum += abs8(c1[i]).to_int64()
   }
   for i = bpp; i < n; i = i + 1 {
     let v = ((c0[i].to_int() - c0[i - bpp].to_int()) & 0xFF).to_byte()
     c1[i] = v
-    sum += abs8(v)
+    sum += abs8(v).to_int64()
     if sum >= best {
       break
     }
@@ -103,17 +103,17 @@ fn choose_filter(
     best_ft = FT_SUB
   }
   // Average
-  sum = 0
+  sum = 0L
   for i = 0; i < bpp; i = i + 1 {
     let v = ((c0[i].to_int() - pr[i].to_int() / 2) & 0xFF).to_byte()
     c3[i] = v
-    sum += abs8(v)
+    sum += abs8(v).to_int64()
   }
   for i = bpp; i < n; i = i + 1 {
     let avg = (c0[i - bpp].to_int() + pr[i].to_int()) / 2
     let v = ((c0[i].to_int() - avg) & 0xFF).to_byte()
     c3[i] = v
-    sum += abs8(v)
+    sum += abs8(v).to_int64()
     if sum >= best {
       break
     }
@@ -136,9 +136,10 @@ pub fn encode(
   if w <= 0 || h <= 0 {
     raise PngError(Format("invalid image size: \{w}x\{h}"))
   }
-  let (depth, color_type, bpp, row_bytes, use_filter) = match img {
-    Gray(_) => (8, CT_GRAYSCALE, 1, w, true)
-    Gray16(_) => (16, CT_GRAYSCALE, 2, w * 2, true)
+  let w64 = w.to_int64()
+  let (depth, color_type, bpp, row_bytes64, use_filter) = match img {
+    Gray(_) => (8, CT_GRAYSCALE, 1, w64, true)
+    Gray16(_) => (16, CT_GRAYSCALE, 2, w64 * 2L, true)
     Paletted(p) => {
       let n = p.palette.length()
       if n < 1 || n > 256 {
@@ -153,26 +154,27 @@ pub fn encode(
       } else {
         8
       }
-      let rb = (w * d + 7) / 8
+      let rb = (w64 * d.to_int64() + 7L) / 8L
       (d, CT_PALETTED, 1, rb, false)
     }
     RGBA64(_) | NRGBA64(_) =>
       if img.is_opaque() {
-        (16, CT_TRUE_COLOR, 6, w * 6, true)
+        (16, CT_TRUE_COLOR, 6, w64 * 6L, true)
       } else {
-        (16, CT_TRUE_COLOR_ALPHA, 8, w * 8, true)
+        (16, CT_TRUE_COLOR_ALPHA, 8, w64 * 8L, true)
       }
     _ =>
       if img.is_opaque() {
-        (8, CT_TRUE_COLOR, 3, w * 3, true)
+        (8, CT_TRUE_COLOR, 3, w64 * 3L, true)
       } else {
-        (8, CT_TRUE_COLOR_ALPHA, 4, w * 4, true)
+        (8, CT_TRUE_COLOR_ALPHA, 4, w64 * 4L, true)
       }
   }
-  let raw_total = (row_bytes.to_int64() + 1L) * h.to_int64()
-  if raw_total > 0x3FFF_FF00L {
+  let raw_total = (row_bytes64 + 1L) * h.to_int64()
+  if row_bytes64 > 0x3FFF_FF00L || raw_total > 0x3FFF_FF00L {
     raise PngError(Format("encoded image exceeds maximum buffer size"))
   }
+  let row_bytes = row_bytes64.to_int()
   let out_cap = (64L + w.to_int64() * h.to_int64()).min(1L << 20).to_int()
   let out = @buffer.Buffer(capacity=out_cap)
   out.write_bytesview(png_signature)
@@ -216,15 +218,16 @@ pub fn encode(
   }
   // Prepare filtered scanlines
   let raw = @buffer.Buffer(capacity=raw_total.to_int())
+  let do_filter = use_filter && level != NoCompression
+  let aux_len = if do_filter { row_bytes } else { 0 }
   let cr : FixedArray[FixedArray[Byte]] = [
     FixedArray::make(row_bytes, b'\x00'),
-    FixedArray::make(row_bytes, b'\x00'),
-    FixedArray::make(row_bytes, b'\x00'),
-    FixedArray::make(row_bytes, b'\x00'),
-    FixedArray::make(row_bytes, b'\x00'),
+    FixedArray::make(aux_len, b'\x00'),
+    FixedArray::make(aux_len, b'\x00'),
+    FixedArray::make(aux_len, b'\x00'),
+    FixedArray::make(aux_len, b'\x00'),
   ]
-  let mut pr = FixedArray::make(row_bytes, b'\x00')
-  let do_filter = use_filter && level != NoCompression
+  let mut pr = FixedArray::make(aux_len, b'\x00')
   for y = b.min.y; y < b.max.y; y = y + 1 {
     let c0 = cr[0]
     match (img, color_type, depth) {
@@ -358,10 +361,12 @@ pub fn encode(
     for i = 0; i < row_bytes; i = i + 1 {
       raw.write_byte(chosen[i])
     }
-    // Swap pr with cr[0] (previous unfiltered row)
-    let tmp = pr
-    pr = cr[0]
-    cr[0] = tmp
+    // Swap pr with cr[0] (previous unfiltered row) when filtering is active
+    if do_filter {
+      let tmp = pr
+      pr = cr[0]
+      cr[0] = tmp
+    }
   }
   let strategy : @flate.Strategy = match level {
     NoCompression => Standard(level=0)

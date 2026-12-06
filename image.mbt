@@ -49,15 +49,21 @@ pub(all) struct Config {
 }
 
 ///|
-/// Compute `a * b * c` safely without signed 32-bit overflow, returning `-1`
-/// if any argument is negative or the product exceeds `0x3FFF_FF00`.
+/// Compute pixel buffer length in bytes safely without signed 32-bit overflow.
+/// Aborts if any dimension is negative or if `stride` or total bytes exceed
+/// `0x3FFF_FF00`.
 fn pixel_buffer_len(bytes_per_pixel : Int32, r : Rectangle) -> Int32 {
-  let w = r.dx()
-  let h = r.dy()
-  if bytes_per_pixel < 0 || w < 0 || h < 0 {
+  let w = r.max.x.to_int64() - r.min.x.to_int64()
+  let h = r.max.y.to_int64() - r.min.y.to_int64()
+  let bpp = bytes_per_pixel.to_int64()
+  if bpp < 0L || w < 0L || h < 0L {
     abort("images: rectangle has negative dimensions")
   }
-  let prod = bytes_per_pixel.to_int64() * w.to_int64() * h.to_int64()
+  let stride = bpp * w
+  if stride > 0x3FFF_FF00L {
+    abort("images: rectangle stride overflows buffer capacity")
+  }
+  let prod = stride * h
   if prod > 0x3FFF_FF00L {
     abort("images: rectangle dimensions overflow buffer capacity")
   }
@@ -576,22 +582,36 @@ pub fn Paletted::is_opaque(self : Paletted) -> Bool {
 }
 
 ///|
-/// Compute `(w, h, cw, ch)` plane dimensions for a `YCbCr` image matching Go's
-/// `yCbCrSize`.
+/// Compute `(w, h, cw, ch)` plane dimensions for a `YCbCr` image using floor
+/// division (`>> 1`, `>> 2`) so negative coordinates stay strictly in bounds.
 fn ycbcr_size(
   r : Rectangle,
   ratio : YCbCrSubsampleRatio,
-) -> (Int32, Int32, Int32, Int32) {
-  let w = r.dx()
-  let h = r.dy()
+) -> (Int64, Int64, Int64, Int64) {
+  let min_x = r.min.x.to_int64()
+  let min_y = r.min.y.to_int64()
+  let max_x = r.max.x.to_int64()
+  let max_y = r.max.y.to_int64()
+  let w = max_x - min_x
+  let h = max_y - min_y
   match ratio {
-    Ratio422 => (w, h, (r.max.x + 1) / 2 - r.min.x / 2, h)
+    Ratio422 => (w, h, ((max_x + 1L) >> 1) - (min_x >> 1), h)
     Ratio420 =>
-      (w, h, (r.max.x + 1) / 2 - r.min.x / 2, (r.max.y + 1) / 2 - r.min.y / 2)
-    Ratio440 => (w, h, w, (r.max.y + 1) / 2 - r.min.y / 2)
-    Ratio411 => (w, h, (r.max.x + 3) / 4 - r.min.x / 4, h)
+      (
+        w,
+        h,
+        ((max_x + 1L) >> 1) - (min_x >> 1),
+        ((max_y + 1L) >> 1) - (min_y >> 1),
+      )
+    Ratio440 => (w, h, w, ((max_y + 1L) >> 1) - (min_y >> 1))
+    Ratio411 => (w, h, ((max_x + 3L) >> 2) - (min_x >> 2), h)
     Ratio410 =>
-      (w, h, (r.max.x + 3) / 4 - r.min.x / 4, (r.max.y + 1) / 2 - r.min.y / 2)
+      (
+        w,
+        h,
+        ((max_x + 3L) >> 2) - (min_x >> 2),
+        ((max_y + 1L) >> 1) - (min_y >> 1),
+      )
     Ratio444 => (w, h, w, h)
   }
 }
@@ -615,20 +635,25 @@ pub fn YCbCr::new(
   subsample_ratio : YCbCrSubsampleRatio,
 ) -> YCbCr {
   let (w, h, cw, ch) = ycbcr_size(r, subsample_ratio)
-  if w < 0 || h < 0 || cw < 0 || ch < 0 {
+  if w < 0L || h < 0L || cw < 0L || ch < 0L {
     abort("images: YCbCr rectangle has negative dimensions")
   }
-  let y_len = w.to_int64() * h.to_int64()
-  let c_len = cw.to_int64() * ch.to_int64()
-  if y_len + 2L * c_len > 0x3FFF_FF00L {
+  if w > 0x3FFF_FF00L || cw > 0x3FFF_FF00L {
+    abort("images: YCbCr stride overflows buffer capacity")
+  }
+  let y_len = w * h
+  let c_len = cw * ch
+  if y_len > 0x3FFF_FF00L ||
+    c_len > 0x3FFF_FF00L ||
+    y_len + 2L * c_len > 0x3FFF_FF00L {
     abort("images: YCbCr dimensions overflow buffer capacity")
   }
   {
     y: FixedArray::make(y_len.to_int(), b'\x00'),
     cb: FixedArray::make(c_len.to_int(), b'\x00'),
     cr: FixedArray::make(c_len.to_int(), b'\x00'),
-    y_stride: w,
-    c_stride: cw,
+    y_stride: w.to_int(),
+    c_stride: cw.to_int(),
     subsample_ratio,
     rect: r,
   }
@@ -645,17 +670,20 @@ pub fn YCbCr::y_offset(self : YCbCr, x : Int32, y : Int32) -> Int32 {
 pub fn YCbCr::c_offset(self : YCbCr, x : Int32, y : Int32) -> Int32 {
   match self.subsample_ratio {
     Ratio422 =>
-      (y - self.rect.min.y) * self.c_stride + (x / 2 - self.rect.min.x / 2)
+      (y - self.rect.min.y) * self.c_stride +
+      ((x >> 1) - (self.rect.min.x >> 1))
     Ratio420 =>
-      (y / 2 - self.rect.min.y / 2) * self.c_stride +
-      (x / 2 - self.rect.min.x / 2)
+      ((y >> 1) - (self.rect.min.y >> 1)) * self.c_stride +
+      ((x >> 1) - (self.rect.min.x >> 1))
     Ratio440 =>
-      (y / 2 - self.rect.min.y / 2) * self.c_stride + (x - self.rect.min.x)
+      ((y >> 1) - (self.rect.min.y >> 1)) * self.c_stride +
+      (x - self.rect.min.x)
     Ratio411 =>
-      (y - self.rect.min.y) * self.c_stride + (x / 4 - self.rect.min.x / 4)
+      (y - self.rect.min.y) * self.c_stride +
+      ((x >> 2) - (self.rect.min.x >> 2))
     Ratio410 =>
-      (y / 2 - self.rect.min.y / 2) * self.c_stride +
-      (x / 4 - self.rect.min.x / 4)
+      ((y >> 1) - (self.rect.min.y >> 1)) * self.c_stride +
+      ((x >> 2) - (self.rect.min.x >> 2))
     Ratio444 => (y - self.rect.min.y) * self.c_stride + (x - self.rect.min.x)
   }
 }
@@ -857,6 +885,7 @@ pub fn Image::to_nrgba(self : Image) -> NRGBA {
     for x = b.min.x; x < b.max.x; x = x + 1 {
       let c = match self {
         NRGBA(img) => img.at(x, y)
+        Paletted(img) => img.at(x, y).to_nrgba()
         _ => self.rgba64_at(x, y).to_nrgba()
       }
       dst.set(x, y, c)

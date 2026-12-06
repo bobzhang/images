@@ -183,3 +183,100 @@ test "PNG error handling: bad signature, bad CRC, max_pixels bomb guard" {
     content="png: invalid format: image dimensions exceed max_pixels limit",
   )
 }
+
+///|
+fn test_png_crc32(data : BytesView) -> UInt32 {
+  let mut c = 0xFFFF_FFFFU
+  for b in data {
+    c = c ^ b.to_uint()
+    for _k = 0; _k < 8; _k = _k + 1 {
+      c = if (c & 1U) != 0U { (c >> 1) ^ 0xEDB8_8320U } else { c >> 1 }
+    }
+  }
+  c ^ 0xFFFF_FFFFU
+}
+
+///|
+fn write_test_chunk(
+  buf : @buffer.Buffer,
+  ctype : Bytes,
+  payload : BytesView,
+) -> Unit {
+  let n = payload.length()
+  buf.write_byte(((n >> 24) & 0xFF).to_byte())
+  buf.write_byte(((n >> 16) & 0xFF).to_byte())
+  buf.write_byte(((n >> 8) & 0xFF).to_byte())
+  buf.write_byte((n & 0xFF).to_byte())
+  let body = @buffer.Buffer(capacity=4 + n)
+  body.write_bytesview(ctype)
+  body.write_bytesview(payload)
+  let body_bytes = body.to_bytes()
+  buf.write_bytesview(body_bytes)
+  let crc = test_png_crc32(body_bytes)
+  buf.write_byte(((crc >> 24) & 0xFFU).to_byte())
+  buf.write_byte(((crc >> 16) & 0xFFU).to_byte())
+  buf.write_byte(((crc >> 8) & 0xFFU).to_byte())
+  buf.write_byte((crc & 0xFFU).to_byte())
+}
+
+///|
+test "PNG regression: out-of-range tRNS does not match black, decode_config chunk rules" {
+  // P1-7: 8-bit RGB 1x1 black pixel with out-of-range tRNS (0x0100, 0x0000, 0x0000)
+  // Must stay opaque black (NRGBA {0,0,0,255}), not become transparent via & 0xFF.
+  let rgb_img = @images.RGBA::new(@images.rect(0, 0, 1, 1))
+  rgb_img.set(0, 0, @color.black)
+  let base_png = @png.encode(RGBA(rgb_img))
+  // Extract IDAT payload from base_png (signature=8, IHDR=25 -> offset 33)
+  let idat_len = (base_png[33].to_int() << 24) |
+    (base_png[34].to_int() << 16) |
+    (base_png[35].to_int() << 8) |
+    base_png[36].to_int()
+  let idat_payload = base_png[41:41 + idat_len]
+  let png_trns = @buffer.Buffer(capacity=128)
+  png_trns.write_bytesview(b"\x89PNG\r\n\x1a\n")
+  // IHDR: 1x1, depth=8, color_type=2 (RGB), comp=0, filter=0, interlace=0
+  write_test_chunk(
+    png_trns, b"IHDR", b"\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00",
+  )
+  // tRNS with R=0x0100 (out of 8-bit range), G=0, B=0
+  write_test_chunk(png_trns, b"tRNS", b"\x01\x00\x00\x00\x00\x00")
+  write_test_chunk(png_trns, b"IDAT", idat_payload)
+  write_test_chunk(png_trns, b"IEND", b"")
+  let dec = @png.decode(png_trns.to_bytes())
+  @test.assert_eq(dec.to_nrgba().at(0, 0), {
+    r: b'\x00',
+    g: b'\x00',
+    b: b'\x00',
+    a: b'\xFF',
+  })
+
+  // P2-1: decode_config rejects CT_PALETTED missing PLTE
+  let missing_plte = @buffer.Buffer(capacity=64)
+  missing_plte.write_bytesview(b"\x89PNG\r\n\x1a\n")
+  write_test_chunk(
+    missing_plte, b"IHDR", b"\x00\x00\x00\x01\x00\x00\x00\x01\x08\x03\x00\x00\x00",
+  )
+  write_test_chunk(missing_plte, b"IDAT", b"")
+  let mp_err = try {
+    ignore(@png.decode_config(missing_plte.to_bytes()))
+    ""
+  } catch {
+    err => err.to_string()
+  }
+  inspect(mp_err, content="png: invalid format: missing PLTE chunk")
+
+  // P2-1: decode_config rejects PLTE in CT_GRAYSCALE
+  let gray_plte = @buffer.Buffer(capacity=64)
+  gray_plte.write_bytesview(b"\x89PNG\r\n\x1a\n")
+  write_test_chunk(
+    gray_plte, b"IHDR", b"\x00\x00\x00\x01\x00\x00\x00\x01\x08\x00\x00\x00\x00",
+  )
+  write_test_chunk(gray_plte, b"PLTE", b"\x00\x00\x00")
+  let gp_err = try {
+    ignore(@png.decode_config(gray_plte.to_bytes()))
+    ""
+  } catch {
+    err => err.to_string()
+  }
+  inspect(gp_err, content="png: invalid format: unexpected PLTE chunk")
+}

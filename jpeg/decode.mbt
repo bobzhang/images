@@ -91,6 +91,12 @@ priv enum StuffResult {
 }
 
 ///|
+const MAX_DECODE_BYTES : Int64 = 512L * 1024L * 1024L
+
+///|
+const MAX_PROGRESSIVE_SCANS : Int32 = 128
+
+///|
 priv struct Decoder {
   src : BytesView
   mut pos : Int32
@@ -110,8 +116,11 @@ priv struct Decoder {
   mut adobe_transform_valid : Bool
   mut adobe_transform : Int32
   mut eob_run : Int32
+  mut scan_count : Int32
+  mut seen_seq_comp_mask : Int32
+  mut alloc_bytes : Int64
   comp : FixedArray[Component]
-  prog_coeffs : FixedArray[FixedArray[FixedArray[Int32]]?]
+  prog_coeffs : FixedArray[FixedArray[Int32]?]
   huff : FixedArray[FixedArray[HuffmanTable]]
   quant : FixedArray[FixedArray[Int32]]
   max_pixels : Int32
@@ -143,12 +152,28 @@ fn Decoder::new(src : BytesView, max_pixels : Int32) -> Decoder {
     adobe_transform_valid: false,
     adobe_transform: 0,
     eob_run: 0,
+    scan_count: 0,
+    seen_seq_comp_mask: 0,
+    alloc_bytes: 0L,
     comp,
     prog_coeffs: FixedArray::make(MAX_COMPONENTS, None),
     huff,
     quant,
     max_pixels,
   }
+}
+
+///|
+fn Decoder::reserve_bytes(
+  self : Decoder,
+  bytes : Int64,
+) -> Unit raise JpegError {
+  if bytes < 0L ||
+    bytes > 0x3FFF_FF00L ||
+    self.alloc_bytes + bytes > MAX_DECODE_BYTES {
+    raise JpegError(Format("image exceeds maximum decode memory budget"))
+  }
+  self.alloc_bytes += bytes
 }
 
 ///|
@@ -186,7 +211,7 @@ fn Decoder::read_byte(self : Decoder) -> Byte raise JpegError {
 ///|
 fn Decoder::read_slice(self : Decoder, n : Int32) -> BytesView raise JpegError {
   self.prepare_raw_read()
-  if self.pos + n > self.src.length() {
+  if n < 0 || n > self.src.length() - self.pos {
     raise JpegError(Format("unexpected EOF"))
   }
   let s = self.src[self.pos:self.pos + n]
@@ -197,7 +222,7 @@ fn Decoder::read_slice(self : Decoder, n : Int32) -> BytesView raise JpegError {
 ///|
 fn Decoder::ignore_bytes(self : Decoder, n : Int32) -> Unit raise JpegError {
   self.prepare_raw_read()
-  if self.pos + n > self.src.length() {
+  if n < 0 || n > self.src.length() - self.pos {
     raise JpegError(Format("unexpected EOF"))
   }
   self.pos += n
@@ -442,7 +467,7 @@ fn Decoder::process_dqt(self : Decoder, n_init : Int32) -> Unit raise JpegError 
     let pq = x >> 4
     if pq == 0 {
       if n < BLOCK_SIZE {
-        break
+        raise JpegError(Format("DQT has wrong length"))
       }
       n -= BLOCK_SIZE
       let tbl = self.read_slice(BLOCK_SIZE)
@@ -451,7 +476,7 @@ fn Decoder::process_dqt(self : Decoder, n_init : Int32) -> Unit raise JpegError 
       }
     } else if pq == 1 {
       if n < 2 * BLOCK_SIZE {
-        break
+        raise JpegError(Format("DQT has wrong length"))
       }
       n -= 2 * BLOCK_SIZE
       let tbl = self.read_slice(2 * BLOCK_SIZE)
@@ -483,11 +508,13 @@ fn Decoder::process_app0(self : Decoder, n : Int32) -> Unit raise JpegError {
     return
   }
   let s = self.read_slice(5)
-  self.jfif = s[0] == b'J' &&
+  if s[0] == b'J' &&
     s[1] == b'F' &&
     s[2] == b'I' &&
     s[3] == b'F' &&
-    s[4] == b'\x00'
+    s[4] == b'\x00' {
+    self.jfif = true
+  }
   if n > 5 {
     self.ignore_bytes(n - 5)
   }
@@ -600,21 +627,56 @@ fn Decoder::process_sof(self : Decoder, n : Int32) -> Unit raise JpegError {
 }
 
 ///|
+fn Decoder::img_bytes(
+  self : Decoder,
+  mxx : Int32,
+  myy : Int32,
+) -> Int64 raise JpegError {
+  if self.width.to_int64() * self.height.to_int64() > self.max_pixels.to_int64() {
+    raise JpegError(Format("image dimensions exceed max_pixels limit"))
+  }
+  if self.n_comp == 1 {
+    return (8 * mxx).to_int64() * (8 * myy).to_int64()
+  }
+  let h0 = self.comp[0].h
+  let v0 = self.comp[0].v
+  let h_ratio = h0 / self.comp[1].h
+  let v_ratio = v0 / self.comp[1].v
+  match (h_ratio << 4) | v_ratio {
+    0x11 | 0x12 | 0x21 | 0x22 | 0x41 | 0x42 => ()
+    _ => raise JpegError(Unsupported("luma/chroma subsampling ratio"))
+  }
+  let yw = 8 * h0 * mxx
+  let yh = 8 * v0 * myy
+  let cw = yw / h_ratio
+  let ch = yh / v_ratio
+  let y_bytes = yw.to_int64() * yh.to_int64()
+  let c_bytes = cw.to_int64() * ch.to_int64()
+  let out_bytes = self.width.to_int64() * self.height.to_int64() * 4L
+  if out_bytes > 0x3FFF_FF00L {
+    raise JpegError(Format("image dimensions exceed maximum buffer size"))
+  }
+  let mut total = y_bytes + 2L * c_bytes
+  if self.n_comp == 4 {
+    let bw = 8 * self.comp[3].h * mxx
+    let bh = 8 * self.comp[3].v * myy
+    total += bw.to_int64() * bh.to_int64()
+  }
+  total
+}
+
+///|
 fn Decoder::make_img(
   self : Decoder,
   mxx : Int32,
   myy : Int32,
 ) -> Unit raise JpegError {
-  if self.width.to_int64() * self.height.to_int64() > self.max_pixels.to_int64() {
-    raise JpegError(Format("image dimensions exceed max_pixels limit"))
-  }
+  let needed = self.img_bytes(mxx, myy)
+  self.reserve_bytes(needed)
   let rect = @images.rect(0, 0, self.width, self.height)
   if self.n_comp == 1 {
     let pw = 8 * mxx
     let ph = 8 * myy
-    if pw.to_int64() * ph.to_int64() > 0x3FFF_FF00L {
-      raise JpegError(Format("image dimensions exceed maximum buffer size"))
-    }
     let full = @images.Gray::new(@images.rect(0, 0, pw, ph))
     self.img1 = Some({ pix: full.pix, stride: full.stride, rect, })
     return
@@ -634,11 +696,6 @@ fn Decoder::make_img(
   }
   let yw = 8 * h0 * mxx
   let yh = 8 * v0 * myy
-  let y_bytes = yw.to_int64() * yh.to_int64()
-  let out_bytes = self.width.to_int64() * self.height.to_int64() * 4L
-  if y_bytes * 3L > 0x3FFF_FF00L || out_bytes > 0x3FFF_FF00L {
-    raise JpegError(Format("image dimensions exceed maximum buffer size"))
-  }
   let full = @images.YCbCr::new(@images.rect(0, 0, yw, yh), ratio)
   self.img3 = Some({
     y: full.y,
@@ -655,9 +712,6 @@ fn Decoder::make_img(
     let bw = 8 * h3 * mxx
     let bh = 8 * v3 * myy
     let b_len = bw.to_int64() * bh.to_int64()
-    if b_len > 0x3FFF_FF00L {
-      raise JpegError(Format("image dimensions exceed maximum buffer size"))
-    }
     self.black_pix = Some(FixedArray::make(b_len.to_int(), b'\x00'))
     self.black_stride = bw
   }
@@ -878,8 +932,22 @@ fn Decoder::process_sos(self : Decoder, n : Int32) -> Unit raise JpegError {
     scan_td[i] = td
     scan_ta[i] = ta
   }
-  if self.n_comp > 1 && total_hv > 10 {
+  if n_comp > 1 && total_hv > 10 {
     raise JpegError(Format("total sampling factors too large"))
+  }
+  self.scan_count += 1
+  if self.progressive {
+    if self.scan_count > MAX_PROGRESSIVE_SCANS {
+      raise JpegError(Format("too many progressive scans"))
+    }
+  } else {
+    for i = 0; i < n_comp; i = i + 1 {
+      let bit = 1 << scan_ci[i]
+      if (self.seen_seq_comp_mask & bit) != 0 {
+        raise JpegError(Format("duplicate scan for component"))
+      }
+      self.seen_seq_comp_mask = self.seen_seq_comp_mask | bit
+    }
   }
   let mut zig_start = 0
   let mut zig_end = BLOCK_SIZE - 1
@@ -909,6 +977,77 @@ fn Decoder::process_sos(self : Decoder, n : Int32) -> Unit raise JpegError {
   let v0 = self.comp[0].v
   let mxx = (self.width + 8 * h0 - 1) / (8 * h0)
   let myy = (self.height + 8 * v0 - 1) / (8 * v0)
+  let total_blocks = if n_comp == 1 {
+    let ci = scan_ci[0]
+    let bw = 8 * h0 / self.comp[ci].h
+    let bh = 8 * v0 / self.comp[ci].v
+    let nbx = (self.width + bw - 1) / bw
+    let nby = (self.height + bh - 1) / bh
+    nbx.to_int64() * nby.to_int64()
+  } else {
+    mxx.to_int64() * myy.to_int64() * total_hv.to_int64()
+  }
+  // Reject truncated scans and uninitialized tables BEFORE allocating large planes.
+  if total_blocks > 0L {
+    if self.width.to_int64() * self.height.to_int64() >
+      self.max_pixels.to_int64() {
+      raise JpegError(Format("image dimensions exceed max_pixels limit"))
+    }
+    for i = 0; i < n_comp; i = i + 1 {
+      if zig_start == 0 &&
+        ah == 0 &&
+        self.huff[DC_TABLE][scan_td[i]].n_codes == 0 {
+        raise JpegError(Format("uninitialized Huffman table"))
+      }
+      if zig_end > 0 && self.huff[AC_TABLE][scan_ta[i]].n_codes == 0 {
+        raise JpegError(Format("uninitialized Huffman table"))
+      }
+    }
+    let rem_bytes = (self.src.length() - self.pos).to_int64()
+    let min_bits = if zig_start == 0 {
+      total_blocks
+    } else {
+      total_blocks / 32767L * 15L +
+      (if total_blocks % 32767L > 0L { 1L } else { 0L })
+    }
+    if rem_bytes < 0L || rem_bytes * 8L < min_bits {
+      raise JpegError(Format("short Huffman data"))
+    }
+  }
+  // Pre-validate total pending memory across image planes and progressive buffers
+  // before allocating any single buffer.
+  let mut pending_bytes : Int64 = 0L
+  if self.img1 is None && self.img3 is None {
+    pending_bytes += self.img_bytes(mxx, myy)
+    if pending_bytes > MAX_DECODE_BYTES - self.alloc_bytes {
+      raise JpegError(Format("image exceeds maximum decode memory budget"))
+    }
+  }
+  if self.progressive {
+    for i = 0; i < n_comp; i = i + 1 {
+      let ci = scan_ci[i]
+      if self.prog_coeffs[ci] is None {
+        let count64 = mxx.to_int64() *
+          myy.to_int64() *
+          self.comp[ci].h.to_int64() *
+          self.comp[ci].v.to_int64()
+        let ints64 = count64 * BLOCK_SIZE.to_int64()
+        if ints64 > 0x3FFF_FF00L {
+          raise JpegError(
+            Format("progressive image exceeds maximum buffer size"),
+          )
+        }
+        let bytes64 = ints64 * 4L
+        if bytes64 > MAX_DECODE_BYTES - pending_bytes {
+          raise JpegError(Format("image exceeds maximum decode memory budget"))
+        }
+        pending_bytes += bytes64
+      }
+    }
+  }
+  if pending_bytes > MAX_DECODE_BYTES - self.alloc_bytes {
+    raise JpegError(Format("image exceeds maximum decode memory budget"))
+  }
   if self.img1 is None && self.img3 is None {
     self.make_img(mxx, myy)
   }
@@ -920,121 +1059,149 @@ fn Decoder::process_sos(self : Decoder, n : Int32) -> Unit raise JpegError {
           myy.to_int64() *
           self.comp[ci].h.to_int64() *
           self.comp[ci].v.to_int64()
-        if count64 * 256L > 0x3FFF_FF00L {
-          raise JpegError(
-            Format("progressive image exceeds maximum buffer size"),
-          )
-        }
-        let count = count64.to_int()
-        self.prog_coeffs[ci] = Some(
-          FixedArray::makei(count, _ => FixedArray::make(BLOCK_SIZE, 0)),
-        )
+        let ints64 = count64 * BLOCK_SIZE.to_int64()
+        let bytes64 = ints64 * 4L
+        self.reserve_bytes(bytes64)
+        self.prog_coeffs[ci] = Some(FixedArray::make(ints64.to_int(), 0))
       }
     }
   }
   self.bits.reset()
+  self.eob_run = 0
   let mut mcu = 0
   let mut expected_rst = RST0_MARKER
   let dc = FixedArray::make(MAX_COMPONENTS, 0)
   let scratch = FixedArray::make(BLOCK_SIZE, 0)
-  let mut block_count = 0
-  for my = 0; my < myy; my = my + 1 {
-    for mx = 0; mx < mxx; mx = mx + 1 {
-      for i = 0; i < n_comp; i = i + 1 {
-        let ci = scan_ci[i]
-        let hi = self.comp[ci].h
-        let vi = self.comp[ci].v
-        for j = 0; j < hi * vi; j = j + 1 {
-          let (bx, by) = if n_comp != 1 {
-            (hi * mx + j % hi, vi * my + j / hi)
-          } else {
-            let q = mxx * hi
-            let x = block_count % q
-            let y = block_count / q
-            block_count += 1
-            if x * 8 >= self.width || y * 8 >= self.height {
-              continue
-            }
-            (x, y)
+  let decode_one_block = fn(
+    scan_idx : Int32,
+    ci : Int32,
+    bx : Int32,
+    by : Int32,
+  ) -> Unit raise JpegError {
+    if self.progressive && ah == 0 && zig_start > 0 && self.eob_run > 0 {
+      self.eob_run -= 1
+      return
+    }
+    let hi = self.comp[ci].h
+    let blk_off = (by * mxx * hi + bx) * BLOCK_SIZE
+    if self.progressive {
+      match self.prog_coeffs[ci] {
+        Some(arr) =>
+          for k = 0; k < BLOCK_SIZE; k = k + 1 {
+            scratch.unsafe_set(k, arr.unsafe_get(blk_off + k))
           }
-          let b = if self.progressive {
-            match self.prog_coeffs[ci] {
-              Some(arr) => arr[by * mxx * hi + bx]
-              None => raise JpegError(Format("missing progressive buffer"))
+        None => raise JpegError(Format("missing progressive buffer"))
+      }
+    } else {
+      scratch.fill(0)
+    }
+    if ah != 0 {
+      self.refine(
+        scratch,
+        self.huff[AC_TABLE][scan_ta[scan_idx]],
+        zig_start,
+        zig_end,
+        1 << al,
+      )
+    } else {
+      let mut zig = zig_start
+      if zig == 0 {
+        zig += 1
+        let value = self.decode_huffman(self.huff[DC_TABLE][scan_td[scan_idx]])
+        if value > 16 {
+          raise JpegError(Unsupported("excessive DC component"))
+        }
+        let dc_delta = self.receive_extend(value)
+        dc[ci] += dc_delta
+        scratch[0] = dc[ci] << al
+      }
+      if zig <= zig_end && self.eob_run > 0 {
+        self.eob_run -= 1
+      } else {
+        let huff = self.huff[AC_TABLE][scan_ta[scan_idx]]
+        while zig <= zig_end {
+          let value = self.decode_huffman(huff)
+          let val0 = value >> 4
+          let val1 = value & 0x0F
+          if val1 != 0 {
+            zig += val0
+            if zig > zig_end {
+              break
             }
+            let ac = self.receive_extend(val1)
+            scratch[unzig[zig]] = ac << al
           } else {
-            scratch.fill(0)
-            scratch
-          }
-          if ah != 0 {
-            self.refine(
-              b,
-              self.huff[AC_TABLE][scan_ta[i]],
-              zig_start,
-              zig_end,
-              1 << al,
-            )
-          } else {
-            let mut zig = zig_start
-            if zig == 0 {
-              zig += 1
-              let value = self.decode_huffman(self.huff[DC_TABLE][scan_td[i]])
-              if value > 16 {
-                raise JpegError(Unsupported("excessive DC component"))
+            if val0 != 0x0F {
+              self.eob_run = 1 << val0
+              if val0 != 0 {
+                let bits = self.decode_bits(val0)
+                self.eob_run = self.eob_run | bits.reinterpret_as_int()
               }
-              let dc_delta = self.receive_extend(value)
-              dc[ci] += dc_delta
-              b[0] = dc[ci] << al
-            }
-            if zig <= zig_end && self.eob_run > 0 {
               self.eob_run -= 1
-            } else {
-              let huff = self.huff[AC_TABLE][scan_ta[i]]
-              while zig <= zig_end {
-                let value = self.decode_huffman(huff)
-                let val0 = value >> 4
-                let val1 = value & 0x0F
-                if val1 != 0 {
-                  zig += val0
-                  if zig > zig_end {
-                    break
-                  }
-                  let ac = self.receive_extend(val1)
-                  b[unzig[zig]] = ac << al
-                } else {
-                  if val0 != 0x0F {
-                    self.eob_run = 1 << val0
-                    if val0 != 0 {
-                      let bits = self.decode_bits(val0)
-                      self.eob_run = self.eob_run | bits.reinterpret_as_int()
-                    }
-                    self.eob_run -= 1
-                    break
-                  }
-                  zig += 0x0F
-                }
-                zig += 1
-              }
+              break
             }
+            zig += 0x0F
           }
-          if !self.progressive {
-            self.reconstruct_block(b, bx, by, ci)
-          }
+          zig += 1
         }
       }
-      mcu += 1
-      if self.ri > 0 && mcu % self.ri == 0 && mcu < mxx * myy {
-        let rst = self.read_slice(2)
-        if rst[0] != b'\xFF' || rst[1].to_int() != expected_rst {
-          self.find_rst(expected_rst.to_byte(), rst[0], rst[1])
+    }
+    if self.progressive {
+      match self.prog_coeffs[ci] {
+        Some(arr) =>
+          for k = 0; k < BLOCK_SIZE; k = k + 1 {
+            arr.unsafe_set(blk_off + k, scratch.unsafe_get(k))
+          }
+        None => ()
+      }
+    } else {
+      self.reconstruct_block(scratch, bx, by, ci)
+    }
+  }
+  let handle_restart = fn(total_mcus : Int32) -> Unit raise JpegError {
+    mcu += 1
+    if self.ri > 0 && mcu % self.ri == 0 && mcu < total_mcus {
+      let rst = self.read_slice(2)
+      if rst[0] != b'\xFF' || rst[1].to_int() != expected_rst {
+        self.find_rst(expected_rst.to_byte(), rst[0], rst[1])
+      }
+      expected_rst += 1
+      if expected_rst == RST7_MARKER + 1 {
+        expected_rst = RST0_MARKER
+      }
+      self.bits.reset()
+      dc.fill(0)
+      self.eob_run = 0
+    }
+  }
+  if n_comp == 1 {
+    let ci = scan_ci[0]
+    let hi = self.comp[ci].h
+    let vi = self.comp[ci].v
+    let bw = 8 * h0 / hi
+    let bh = 8 * v0 / vi
+    let nbx = (self.width + bw - 1) / bw
+    let nby = (self.height + bh - 1) / bh
+    let total_mcus = nbx * nby
+    for by = 0; by < nby; by = by + 1 {
+      for bx = 0; bx < nbx; bx = bx + 1 {
+        decode_one_block(0, ci, bx, by)
+        handle_restart(total_mcus)
+      }
+    }
+  } else {
+    let total_mcus = mxx * myy
+    for my = 0; my < myy; my = my + 1 {
+      for mx = 0; mx < mxx; mx = mx + 1 {
+        for i = 0; i < n_comp; i = i + 1 {
+          let ci = scan_ci[i]
+          let hi = self.comp[ci].h
+          let vi = self.comp[ci].v
+          for j = 0; j < hi * vi; j = j + 1 {
+            decode_one_block(i, ci, hi * mx + j % hi, vi * my + j / hi)
+          }
         }
-        expected_rst += 1
-        if expected_rst == RST7_MARKER + 1 {
-          expected_rst = RST0_MARKER
-        }
-        self.bits.reset()
-        dc.fill(0)
-        self.eob_run = 0
+        handle_restart(total_mcus)
       }
     }
   }
@@ -1044,6 +1211,7 @@ fn Decoder::process_sos(self : Decoder, n : Int32) -> Unit raise JpegError {
 fn Decoder::reconstruct_progressive(self : Decoder) -> Unit raise JpegError {
   let h0 = self.comp[0].h
   let mxx = (self.width + 8 * h0 - 1) / (8 * h0)
+  let scratch = FixedArray::make(BLOCK_SIZE, 0)
   for i = 0; i < self.n_comp; i = i + 1 {
     match self.prog_coeffs[i] {
       None => ()
@@ -1055,7 +1223,11 @@ fn Decoder::reconstruct_progressive(self : Decoder) -> Unit raise JpegError {
         while by * v < self.height {
           let mut bx = 0
           while bx * h < self.width {
-            self.reconstruct_block(coeffs[by * stride + bx], bx, by, i)
+            let blk_off = (by * stride + bx) * BLOCK_SIZE
+            for k = 0; k < BLOCK_SIZE; k = k + 1 {
+              scratch.unsafe_set(k, coeffs.unsafe_get(blk_off + k))
+            }
+            self.reconstruct_block(scratch, bx, by, i)
             bx += 1
           }
           by += 1

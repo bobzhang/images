@@ -1,7 +1,8 @@
 # bobzhang/images
 
 A pure MoonBit port of Go's standard library `image` packages (plus `lzw`),
-designed with minimal, zero-trait public APIs and full Go 1.26.5 codec parity.
+designed with minimal public APIs (zero custom public traits) and full Go 1.26.5
+codec parity.
 
 ## Packages
 

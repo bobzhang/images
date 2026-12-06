@@ -80,3 +80,59 @@ test "RGBA, NRGBA, Gray, Gray16, Paletted, YCbCr, CMYK roundtrip" {
     }
   }
 }
+
+///|
+test "YCbCr negative coordinates across all subsampling ratios" {
+  let ratios : FixedArray[@images.YCbCrSubsampleRatio] = [
+    Ratio444,
+    Ratio422,
+    Ratio420,
+    Ratio440,
+    Ratio411,
+    Ratio410,
+  ]
+  let rects : FixedArray[@images.Rectangle] = [
+    @images.rect(-2, 0, 0, 1),
+    @images.rect(-1, -1, 0, 0),
+    @images.rect(-5, -5, 3, 3),
+    @images.rect(-4, -3, -1, 2),
+  ]
+  for ratio in ratios {
+    for r in rects {
+      let yimg = @images.YCbCr::new(r, ratio)
+      for y = r.min.y; y < r.max.y; y = y + 1 {
+        for x = r.min.x; x < r.max.x; x = x + 1 {
+          let yi = yimg.y_offset(x, y)
+          let ci = yimg.c_offset(x, y)
+          assert_true(yi >= 0 && yi < yimg.y.length())
+          assert_true(ci >= 0 && ci < yimg.cb.length())
+          ignore(yimg.at(x, y))
+        }
+      }
+    }
+  }
+}
+
+///|
+test "Image::to_nrgba preserves straight-alpha Paletted entries" {
+  let pal = @color.Palette::new([
+    NRGBA({ r: b'\x12', g: b'\x34', b: b'\x56', a: b'\x00', }),
+    NRGBA({ r: b'\xAA', g: b'\xBB', b: b'\xCC', a: b'\x01', }),
+  ])
+  let p = @images.Paletted::new(@images.rect(0, 0, 2, 1), pal)
+  p.set_color_index(0, 0, b'\x00')
+  p.set_color_index(1, 0, b'\x01')
+  let n = @images.Image::Paletted(p).to_nrgba()
+  @test.assert_eq(n.at(0, 0), {
+    r: b'\x12',
+    g: b'\x34',
+    b: b'\x56',
+    a: b'\x00',
+  })
+  @test.assert_eq(n.at(1, 0), {
+    r: b'\xAA',
+    g: b'\xBB',
+    b: b'\xCC',
+    a: b'\x01',
+  })
+}

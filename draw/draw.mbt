@@ -268,7 +268,8 @@ pub fn draw_mask(
   if cr.is_empty() {
     return
   }
-  let backward = process_backward(dst, cr, src, sp)
+  let backward = process_backward(dst, cr, src, sp) ||
+    process_backward(dst, cr, mask, mp)
   let (x0, x1, dx) = if backward {
     (cr.max.x - 1, cr.min.x - 1, -1)
   } else {
@@ -362,7 +363,7 @@ pub fn draw_paletted(
   if cr.is_empty() || dst.palette.length() == 0 {
     return
   }
-  let n_pal = dst.palette.length()
+  let n_pal = dst.palette.length().min(256)
   let pal_r = FixedArray::make(n_pal, 0)
   let pal_g = FixedArray::make(n_pal, 0)
   let pal_b = FixedArray::make(n_pal, 0)
@@ -376,7 +377,11 @@ pub fn draw_paletted(
   }
   let w = cr.dx()
   let h = cr.dy()
-  let err_len = if dither { (w + 2) * 4 } else { 0 }
+  let err_len64 = if dither { (w.to_int64() + 2L) * 4L } else { 0L }
+  if err_len64 * 4L > 0x3FFF_FF00L {
+    abort("draw: dithering row buffer exceeds maximum capacity")
+  }
+  let err_len = err_len64.to_int()
   let mut err_curr = FixedArray::make(err_len, 0)
   let mut err_next = FixedArray::make(err_len, 0)
   let base_off = dst.pix_offset(cr.min.x, cr.min.y)

@@ -107,3 +107,71 @@ test "GIF multi-frame animation with local color tables, delays, disposal, and l
   }
   inspect(bomb, content="gif: frame dimensions exceed max_pixels limit")
 }
+
+///|
+test "GIF regression: non-zero origin encode, empty app ext, 0x0 bounds/DoS, missing trailer, loop_count" {
+  // P1-8: encode(Paletted(p)) with non-zero rect.min
+  let pal = @color.Palette::from_rgba([@color.black, @color.white])
+  let sub = @images.Paletted::new(@images.rect(5, 7, 9, 11), pal)
+  sub.set_color_index(6, 8, b'\x01')
+  let enc = @gif.encode(Paletted(sub))
+  let g_one = @gif.decode_all(enc)
+  inspect(g_one.loop_count, content="-1")
+  @test.assert_eq(g_one.images[0].rect, @images.rect(0, 0, 4, 4))
+  @test.assert_eq(g_one.images[0].at(1, 1).to_rgba(), @color.white)
+
+  // P2-2: missing trailer rejected in decode_all
+  let no_trailer = enc[0:enc.length() - 1]
+  let trailer_err = try {
+    ignore(@gif.decode_all(no_trailer))
+    ""
+  } catch {
+    err => err.to_string()
+  }
+  inspect(trailer_err, content="gif: unexpected EOF: missing trailer")
+
+  // P1-9: empty application extension (0x21 0xFF 0x00) followed by valid frame
+  let with_empty_app = @buffer.Buffer(capacity=128)
+  // Header: GIF89a, 1x1, GCT 2 colors (black, white)
+  with_empty_app.write_bytesview(
+    b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff",
+  )
+  // Empty Application Extension (block size 0 is terminator)
+  with_empty_app.write_bytesview(b"\x21\xff\x00")
+  // Image Descriptor 1x1 at (0,0) + LZW lit_width=2 + codes [clear=4, 1, eof=5]
+  with_empty_app.write_bytesview(
+    b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x4c\x01\x00\x3b",
+  )
+  let app_dec = @gif.decode(with_empty_app.to_bytes())
+  @test.assert_eq(app_dec.rgba64_at(0, 0).to_rgba(), @color.white)
+
+  // P1-2: 0x0 header with out-of-bounds frame rejected strictly
+  let zero_hdr_oob = b"GIF89a\x00\x00\x00\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x4c\x01\x00\x3b"
+  let oob_err = try {
+    ignore(@gif.decode_all(zero_hdr_oob))
+    ""
+  } catch {
+    err => err.to_string()
+  }
+  inspect(oob_err, content="gif: frame bounds larger than image bounds")
+
+  // P1-1: many 0x0 frames trigger max_pixels via per-frame minimum cost
+  let zero_frames = @buffer.Buffer(capacity=256)
+  zero_frames.write_bytesview(
+    b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff",
+  )
+  for _i = 0; _i < 10; _i = _i + 1 {
+    // 0x0 frame with valid empty LZW stream (lit_width=2, codes [clear=4, eof=5] = 0x2C)
+    zero_frames.write_bytesview(
+      b"\x2c\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x01\x2c\x00",
+    )
+  }
+  zero_frames.write_byte(b'\x3b')
+  let zf_err = try {
+    ignore(@gif.decode_all(zero_frames.to_bytes(), max_pixels=4096))
+    ""
+  } catch {
+    err => err.to_string()
+  }
+  inspect(zf_err, content="gif: frame dimensions exceed max_pixels limit")
+}

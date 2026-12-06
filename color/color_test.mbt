@@ -24,8 +24,8 @@ test "YCbCr gray matches Gray in 16-bit RGBA64" {
 
 ///|
 test "YCbCrToRGB exact Go 1.26.5 parity" {
-  // Known example from Go's image/color/ycbcr.go docstring:
-  // YCbCr{0x7f, 0x7f, 0x7f}.RGBA() == (0x7e18, 0x808d, 0x7db9, 0xffff)
+  // Known example from Go's image/color/ycbcr.go (with Go's 0x10101 rounding):
+  // YCbCr{0x7f, 0x7f, 0x7f}.RGBA() == (0x7e18, 0x808e, 0x7db9, 0xffff)
   let c : @color.YCbCr = { y: b'\x7F', cb: b'\x7F', cr: b'\x7F', }
   @test.assert_eq(c.to_rgba64(), { r: 0x7E18, g: 0x808E, b: 0x7DB9, a: 0xFFFF, })
   // RGB -> YCbCr -> RGB roundtrip stays within max delta <= 2 across sampled grid

@@ -81,3 +81,40 @@ test "draw_paletted with Floyd-Steinberg dithering" {
   }
   assert_true((src_sum - dst_sum).abs() < 256 * 4)
 }
+
+///|
+test "draw_mask handles aliased dst and mask" {
+  let dst = @images.RGBA::new(@images.rect(0, 0, 4, 4))
+  dst.set(0, 0, { r: b'\x00', g: b'\x00', b: b'\x00', a: b'\xFF', })
+  dst.set(1, 0, { r: b'\x00', g: b'\x00', b: b'\x00', a: b'\x00', })
+  let fill = @images.RGBA::new(@images.rect(0, 0, 4, 4))
+  @draw.draw_uniform(
+    fill,
+    fill.rect,
+    { r: b'\xFF', g: b'\x00', b: b'\x00', a: b'\xFF', },
+    op=Src,
+  )
+  // Shift mask right by 1 while aliasing dst as mask: (1,0) reads original (0,0) alpha=0xFF,
+  // while (2,0) reads original (1,0) alpha=0x00 (must not see updated (1,0)).
+  @draw.draw_mask(
+    dst,
+    @images.rect(1, 0, 3, 1),
+    RGBA(fill),
+    @images.pt(0, 0),
+    RGBA(dst),
+    @images.pt(0, 0),
+    op=Src,
+  )
+  @test.assert_eq(dst.at(1, 0), {
+    r: b'\xFF',
+    g: b'\x00',
+    b: b'\x00',
+    a: b'\xFF',
+  })
+  @test.assert_eq(dst.at(2, 0), {
+    r: b'\x00',
+    g: b'\x00',
+    b: b'\x00',
+    a: b'\x00',
+  })
+}

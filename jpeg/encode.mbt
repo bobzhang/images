@@ -329,21 +329,23 @@ fn Encoder::write_block(
 ///|
 fn fill_ycbcr_block(
   img : @images.Image,
-  px : Int32,
-  py : Int32,
+  dx : Int32,
+  dy : Int32,
+  w : Int32,
+  h : Int32,
   y_blk : FixedArray[Int32],
   cb_blk : FixedArray[Int32],
   cr_blk : FixedArray[Int32],
 ) -> Unit {
   let b = img.bounds()
-  let xmax = b.max.x - 1
-  let ymax = b.max.y - 1
+  let max_dx = w - 1
+  let max_dy = h - 1
   match img {
     YCbCr(ym) =>
       for j = 0; j < 8; j = j + 1 {
-        let sy = (py + j).min(ymax)
+        let sy = b.min.y + (dy + j).min(max_dy)
         for i = 0; i < 8; i = i + 1 {
-          let sx = (px + i).min(xmax)
+          let sx = b.min.x + (dx + i).min(max_dx)
           let yi = ym.y_offset(sx, sy)
           let ci = ym.c_offset(sx, sy)
           y_blk[8 * j + i] = ym.y[yi].to_int()
@@ -353,11 +355,11 @@ fn fill_ycbcr_block(
       }
     RGBA(rm) =>
       for j = 0; j < 8; j = j + 1 {
-        let sy = (py + j).min(ymax)
-        let row = (sy - b.min.y) * rm.stride - b.min.x * 4
+        let rj = (dy + j).min(max_dy)
+        let row = rj * rm.stride
         for i = 0; i < 8; i = i + 1 {
-          let sx = (px + i).min(xmax)
-          let off = row + sx * 4
+          let ri = (dx + i).min(max_dx)
+          let off = row + ri * 4
           let (yy, cb, cr) = @color.rgb_to_ycbcr(
             rm.pix[off],
             rm.pix[off + 1],
@@ -370,9 +372,9 @@ fn fill_ycbcr_block(
       }
     _ =>
       for j = 0; j < 8; j = j + 1 {
-        let sy = (py + j).min(ymax)
+        let sy = b.min.y + (dy + j).min(max_dy)
         for i = 0; i < 8; i = i + 1 {
-          let sx = (px + i).min(xmax)
+          let sx = b.min.x + (dx + i).min(max_dx)
           let c = img.rgba_at(sx, sy)
           let (yy, cb, cr) = @color.rgb_to_ycbcr(c.r, c.g, c.b)
           y_blk[8 * j + i] = yy.to_int()
@@ -452,23 +454,24 @@ pub fn encode(
       enc.out.write_bytesview(b"\xFF\xDA\x00\x08\x01\x01\x00\x00\x3F\x00")
       let blk = FixedArray::make(BLOCK_SIZE, 0)
       let mut prev_dc_y = 0
-      let xmax = b.max.x - 1
-      let ymax = b.max.y - 1
-      let mut y = b.min.y
-      while y < b.max.y {
-        let mut x = b.min.x
-        while x < b.max.x {
+      let max_dx = w - 1
+      let max_dy = h - 1
+      let mut dy = 0
+      while dy < h {
+        let mut dx = 0
+        while dx < w {
           for j = 0; j < 8; j = j + 1 {
-            let sy = (y + j).min(ymax)
+            let rj = (dy + j).min(max_dy)
+            let row = rj * g.stride
             for i = 0; i < 8; i = i + 1 {
-              let sx = (x + i).min(xmax)
-              blk[8 * j + i] = g.pix[g.pix_offset(sx, sy)].to_int()
+              let ri = (dx + i).min(max_dx)
+              blk[8 * j + i] = g.pix[row + ri].to_int()
             }
           }
           prev_dc_y = enc.write_block(blk, 0, prev_dc_y)
-          x += 8
+          dx += 8
         }
-        y += 8
+        dy += 8
       }
     }
     _ => {
@@ -481,23 +484,32 @@ pub fn encode(
       let mut prev_dc_y = 0
       let mut prev_dc_cb = 0
       let mut prev_dc_cr = 0
-      let mut y = b.min.y
-      while y < b.max.y {
-        let mut x = b.min.x
-        while x < b.max.x {
+      let mut dy = 0
+      while dy < h {
+        let mut dx = 0
+        while dx < w {
           for i = 0; i < 4; i = i + 1 {
             let x_off = (i & 1) * 8
             let y_off = (i & 2) * 4
-            fill_ycbcr_block(img, x + x_off, y + y_off, blk, cb[i], cr[i])
+            fill_ycbcr_block(
+              img,
+              dx + x_off,
+              dy + y_off,
+              w,
+              h,
+              blk,
+              cb[i],
+              cr[i],
+            )
             prev_dc_y = enc.write_block(blk, 0, prev_dc_y)
           }
           downsample_chroma(blk, cb)
           prev_dc_cb = enc.write_block(blk, 1, prev_dc_cb)
           downsample_chroma(blk, cr)
           prev_dc_cr = enc.write_block(blk, 1, prev_dc_cr)
-          x += 16
+          dx += 16
         }
-        y += 16
+        dy += 16
       }
     }
   }

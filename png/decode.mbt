@@ -124,6 +124,8 @@ pub fn decode_config(input : BytesView) -> @images.Config raise PngError {
   let mut pos = 8
   let len = input.length()
   let mut ihdr_opt : IhdrInfo? = None
+  let mut has_plte = false
+  let mut plte_entries = 0
   let mut has_trns = false
   while pos < len {
     if len - pos < 12 {
@@ -162,14 +164,58 @@ pub fn decode_config(input : BytesView) -> @images.Config raise PngError {
         }
       }
       Some(info) =>
-        if ctype == 0x74524E53U { // tRNS
+        if ctype == 0x49484452U {
+          raise PngError(Format("duplicate IHDR chunk"))
+        } else if ctype == 0x504C5445U { // PLTE
+          if has_plte ||
+            has_trns ||
+            info.color_type == CT_GRAYSCALE ||
+            info.color_type == CT_GRAYSCALE_ALPHA {
+            raise PngError(Format("unexpected PLTE chunk"))
+          }
+          let max_entries = if info.color_type == CT_PALETTED {
+            1 << info.depth
+          } else {
+            256
+          }
+          if clen == 0 || clen % 3 != 0 || clen / 3 > max_entries {
+            raise PngError(Format("bad PLTE length"))
+          }
+          has_plte = true
+          plte_entries = clen / 3
+        } else if ctype == 0x74524E53U { // tRNS
+          if has_trns {
+            raise PngError(Format("unexpected tRNS chunk"))
+          }
+          match info.color_type {
+            CT_GRAYSCALE =>
+              if clen != 2 {
+                raise PngError(Format("bad tRNS length"))
+              }
+            CT_TRUE_COLOR =>
+              if clen != 6 {
+                raise PngError(Format("bad tRNS length"))
+              }
+            CT_PALETTED =>
+              if !has_plte {
+                raise PngError(Format("tRNS before PLTE"))
+              } else if clen > plte_entries {
+                raise PngError(Format("bad tRNS length"))
+              }
+            _ => raise PngError(Format("tRNS not allowed for color type"))
+          }
           has_trns = true
         } else if ctype == 0x49444154U || ctype == 0x49454E44U { // IDAT or IEND
+          if info.color_type == CT_PALETTED && !has_plte {
+            raise PngError(Format("missing PLTE chunk"))
+          }
           return {
             width: info.width,
             height: info.height,
             color_model: config_color_model(info, has_trns),
           }
+        } else if (ctype & 0x2000_0000U) == 0U {
+          raise PngError(Unsupported("unknown critical chunk"))
         }
     }
   }
@@ -188,12 +234,23 @@ fn expected_raw_size(ihdr : IhdrInfo) -> Int32 raise PngError {
   } else {
     for p = 0; p < 7; p = p + 1 {
       let s = adam7[p]
-      let pw = (ihdr.width - s.x_offset + s.x_factor - 1) / s.x_factor
-      let ph = (ihdr.height - s.y_offset + s.y_factor - 1) / s.y_factor
-      if pw > 0 && ph > 0 {
-        let row_bytes = (ihdr.bits_per_pixel.to_int64() * pw.to_int64() + 7L) /
-          8L
-        total += (1L + row_bytes) * ph.to_int64()
+      let pw = (
+          ihdr.width.to_int64() -
+          s.x_offset.to_int64() +
+          s.x_factor.to_int64() -
+          1L
+        ) /
+        s.x_factor.to_int64()
+      let ph = (
+          ihdr.height.to_int64() -
+          s.y_offset.to_int64() +
+          s.y_factor.to_int64() -
+          1L
+        ) /
+        s.y_factor.to_int64()
+      if pw > 0L && ph > 0L {
+        let row_bytes = (ihdr.bits_per_pixel.to_int64() * pw + 7L) / 8L
+        total += (1L + row_bytes) * ph
       }
     }
   }
@@ -383,7 +440,6 @@ fn decode_pass(
       (CT_GRAYSCALE, 1 | 2 | 4 | 8, NRGBA(img)) => {
         let off = y * img.stride
         let mask_val = (1U << ihdr.depth) - 1U
-        let trns_sample = trns_r & mask_val
         let scale = 255U / mask_val
         let per_byte = 8 / ihdr.depth
         let mut x = 0
@@ -393,7 +449,7 @@ fn decode_pass(
             let shift = 8 - ihdr.depth * (k + 1)
             let sample = (b >> shift) & mask_val
             let g8 = (sample * scale).to_byte()
-            let a8 = if sample == trns_sample { b'\x00' } else { b'\xFF' }
+            let a8 = if sample == trns_r { b'\x00' } else { b'\xFF' }
             let o = off + x * 4
             img.pix[o] = g8
             img.pix[o + 1] = g8
@@ -434,9 +490,6 @@ fn decode_pass(
       }
       (CT_TRUE_COLOR, 8, NRGBA(img)) => {
         let off = y * img.stride
-        let tr = (trns_r & 0xFFU).to_byte()
-        let tg = (trns_g & 0xFFU).to_byte()
-        let tb = (trns_b & 0xFFU).to_byte()
         for x = 0; x < pw; x = x + 1 {
           let o = off + x * 4
           let s = x * 3
@@ -446,7 +499,9 @@ fn decode_pass(
           img.pix[o] = r
           img.pix[o + 1] = g
           img.pix[o + 2] = b
-          img.pix[o + 3] = if r == tr && g == tg && b == tb {
+          img.pix[o + 3] = if r.to_uint() == trns_r &&
+            g.to_uint() == trns_g &&
+            b.to_uint() == trns_b {
             b'\x00'
           } else {
             b'\xFF'
@@ -713,10 +768,19 @@ pub fn decode(
         if ctype == 0x49484452U { // duplicate IHDR
           raise PngError(Format("duplicate IHDR chunk"))
         } else if ctype == 0x504C5445U { // PLTE
-          if seen_idat || plte_raw is Some(_) {
+          if seen_idat ||
+            plte_raw is Some(_) ||
+            trns_raw is Some(_) ||
+            info.color_type == CT_GRAYSCALE ||
+            info.color_type == CT_GRAYSCALE_ALPHA {
             raise PngError(Format("unexpected PLTE chunk"))
           }
-          if clen == 0 || clen % 3 != 0 || clen > 256 * 3 {
+          let max_entries = if info.color_type == CT_PALETTED {
+            1 << info.depth
+          } else {
+            256
+          }
+          if clen == 0 || clen % 3 != 0 || clen / 3 > max_entries {
             raise PngError(Format("bad PLTE length"))
           }
           plte_raw = Some(cdata)

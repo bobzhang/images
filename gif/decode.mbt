@@ -50,7 +50,7 @@ fn read_color_table(
 ) -> @color.Palette raise GifError {
   let n = 1 << ((fields & F_COLOR_TABLE_BITS_MASK) + 1)
   let bytes_needed = n * 3
-  if pos.val + bytes_needed > input.length() {
+  if bytes_needed > input.length() - pos.val {
     raise GifError(Format("unexpected EOF reading color table"))
   }
   let cols : Array[@color.RGBA] = Array(capacity=n)
@@ -79,7 +79,7 @@ fn skip_sub_blocks(input : BytesView, pos : Ref[Int32]) -> Unit raise GifError {
     if block_len == 0 {
       return
     }
-    if pos.val + block_len > len {
+    if block_len > len - pos.val {
       raise GifError(Format("truncated sub-block"))
     }
     pos.val += block_len
@@ -99,7 +99,7 @@ fn read_sub_blocks(input : BytesView, pos : Ref[Int32]) -> Bytes raise GifError 
     if block_len == 0 {
       break
     }
-    if pos.val + block_len > len {
+    if block_len > len - pos.val {
       raise GifError(Format("truncated image data sub-block"))
     }
     out.write_bytesview(input[pos.val:pos.val + block_len])
@@ -153,9 +153,10 @@ fn decode_header(
   let width = read_u16_le(input, 6)
   let height = read_u16_le(input, 8)
   let fields = input[10].to_int()
-  let background_index = input[11]
+  let has_gct = (fields & F_COLOR_TABLE) != 0
+  let background_index = if has_gct { input[11] } else { b'\x00' }
   pos.val = 13
-  let global_ct = if (fields & F_COLOR_TABLE) != 0 {
+  let global_ct = if has_gct {
     Some(read_color_table(input, pos, fields))
   } else {
     None
@@ -181,11 +182,7 @@ fn decode_impl(
     raise GifError(Format("max_pixels must be positive"))
   }
   let pos : Ref[Int32] = { val: 0, }
-  let (init_width, init_height, background_index, global_ct) = decode_header(
-    input, pos,
-  )
-  let mut width = init_width
-  let mut height = init_height
+  let (width, height, background_index, global_ct) = decode_header(input, pos)
   if width.to_int64() * height.to_int64() > max_pixels.to_int64() {
     raise GifError(Format("image dimensions exceed max_pixels limit"))
   }
@@ -195,6 +192,7 @@ fn decode_impl(
   let disposals : Array[Byte] = []
   let mut loop_count = 0
   let mut has_loop_ext = false
+  let mut seen_trailer = false
   let mut delay_time = 0
   let mut disposal_method : Byte = b'\x00'
   let mut transparent_index : Byte = b'\x00'
@@ -210,7 +208,7 @@ fn decode_impl(
       let ext = input[pos.val]
       pos.val += 1
       if ext == E_GRAPHIC_CONTROL {
-        if pos.val + 6 > len {
+        if 6 > len - pos.val {
           raise GifError(Format("unexpected EOF in graphic control extension"))
         }
         let bsize = input[pos.val].to_int()
@@ -236,7 +234,10 @@ fn decode_impl(
         }
         let app_len = input[pos.val].to_int()
         pos.val += 1
-        if pos.val + app_len > len {
+        if app_len == 0 {
+          continue
+        }
+        if app_len > len - pos.val {
           raise GifError(Format("truncated application extension"))
         }
         let is_netscape = app_len == 11 &&
@@ -258,7 +259,7 @@ fn decode_impl(
         skip_sub_blocks(input, pos)
       }
     } else if block == S_IMAGE_DESCRIPTOR {
-      if pos.val + 9 > len {
+      if 9 > len - pos.val {
         raise GifError(Format("unexpected EOF in image descriptor"))
       }
       let left = read_u16_le(input, pos.val)
@@ -268,18 +269,16 @@ fn decode_impl(
       let img_fields = input[pos.val + 8].to_int()
       pos.val += 9
       let bounds = @images.rect(left, top, left + fw, top + fh)
-      if width == 0 {
-        width = bounds.max.x
-      }
-      if height == 0 {
-        height = bounds.max.y
-      }
       if bounds.max.x > width || bounds.max.y > height {
         raise GifError(Format("frame bounds larger than image bounds"))
       }
       let frame_pixels = fw.to_int64() * fh.to_int64()
-      total_pixels += frame_pixels
-      if frame_pixels > 0x3FFF_FF00L || total_pixels > max_pixels.to_int64() {
+      // Charge a minimum per-frame cost (1024) so 0x0 frames cannot bypass max_pixels.
+      let frame_cost = if frame_pixels > 1024L { frame_pixels } else { 1024L }
+      total_pixels += frame_cost
+      if frame_pixels > 0x3FFF_FF00L ||
+        (total_pixels > max_pixels.to_int64() && images.length() > 0) ||
+        frame_pixels > max_pixels.to_int64() {
         raise GifError(Format("frame dimensions exceed max_pixels limit"))
       }
       let base_pal = if (img_fields & F_COLOR_TABLE) != 0 {
@@ -294,7 +293,7 @@ fn decode_impl(
         let idx = transparent_index.to_int()
         let cols = base_pal.to_array()
         while cols.length() <= idx {
-          cols.push(RGBA(@color.black))
+          cols.push(RGBA(@color.transparent))
         }
         cols[idx] = RGBA(@color.transparent)
         @color.Palette::new(cols)
@@ -344,6 +343,7 @@ fn decode_impl(
         break
       }
     } else if block == S_TRAILER {
+      seen_trailer = true
       break
     } else {
       raise GifError(Format("unknown block type \{block.to_int()}"))
@@ -352,13 +352,10 @@ fn decode_impl(
   if images.is_empty() {
     raise GifError(Format("no images in GIF"))
   }
-  let final_loop_count = if has_loop_ext {
-    loop_count
-  } else if images.length() > 1 {
-    -1
-  } else {
-    0
+  if !first_only && !seen_trailer {
+    raise GifError(Format("unexpected EOF: missing trailer"))
   }
+  let final_loop_count = if has_loop_ext { loop_count } else { -1 }
   let cfg : @images.Config = { width, height, color_model: Paletted, }
   {
     images,

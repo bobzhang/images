@@ -22,20 +22,16 @@ fn write_u16_le(out : @buffer.Buffer, v : Int32) -> Unit {
 fn encode_color_table(
   out : @buffer.Buffer,
   pal : @color.Palette,
-) -> (Int32, Int32) raise GifError {
+) -> Int32 raise GifError {
   let n = pal.length()
   if n < 1 || n > 256 {
     raise GifError(Format("palette length \{n} out of range [1, 256]"))
   }
   let size_bits = log2_ceil_minus1(n)
   let padded = 1 << (size_bits + 1)
-  let mut transparent_idx = -1
   for i = 0; i < padded; i = i + 1 {
     if i < n {
       let c = pal.at(i).to_rgba()
-      if c.a == b'\x00' && transparent_idx < 0 {
-        transparent_idx = i
-      }
       out.write_byte(c.r)
       out.write_byte(c.g)
       out.write_byte(c.b)
@@ -45,7 +41,7 @@ fn encode_color_table(
       out.write_byte(b'\x00')
     }
   }
-  (size_bits, transparent_idx)
+  size_bits
 }
 
 ///|
@@ -78,7 +74,16 @@ pub fn encode(
   let b = img.bounds()
   let paletted = match img {
     Paletted(p) if p.palette.length() >= 1 && p.palette.length() <= num_colors =>
-      p
+      if p.rect.min.x == 0 && p.rect.min.y == 0 {
+        p
+      } else {
+        {
+          pix: p.pix,
+          stride: p.stride,
+          rect: @images.rect(0, 0, b.dx(), b.dy()),
+          palette: p.palette,
+        }
+      }
     _ => {
       let base = @palette.plan9()
       let pal = if num_colors < base.length() {
@@ -117,6 +122,11 @@ pub fn encode_all(g : Gif) -> Bytes raise GifError {
   if g.disposals.length() != 0 && g.disposals.length() != g.images.length() {
     raise GifError(Format("mismatched images and disposals lengths"))
   }
+  if g.config.width < 0 || g.config.height < 0 {
+    raise GifError(
+      Format("invalid GIF dimensions \{g.config.width}x\{g.config.height}"),
+    )
+  }
   let width = if g.config.width > 0 {
     g.config.width
   } else {
@@ -137,7 +147,7 @@ pub fn encode_all(g : Gif) -> Bytes raise GifError {
   // Use first frame's palette as Global Color Table
   let global_pal = g.images[0].palette
   let gct_buf = @buffer.Buffer(capacity=768)
-  let (g_bits, _) = encode_color_table(gct_buf, global_pal)
+  let g_bits = encode_color_table(gct_buf, global_pal)
   out.write_byte((F_COLOR_TABLE | g_bits).to_byte())
   out.write_byte(g.background_index)
   out.write_byte(b'\x00')
@@ -208,7 +218,7 @@ pub fn encode_all(g : Gif) -> Bytes raise GifError {
       (g_bits + 1).max(2)
     } else {
       let lct_buf = @buffer.Buffer(capacity=768)
-      let (l_bits, _) = encode_color_table(lct_buf, pm.palette)
+      let l_bits = encode_color_table(lct_buf, pm.palette)
       out.write_byte((F_COLOR_TABLE | l_bits).to_byte())
       out.write_bytesview(lct_buf.to_bytes())
       (l_bits + 1).max(2)
