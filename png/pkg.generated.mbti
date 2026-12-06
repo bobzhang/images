@@ -1,0 +1,34 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "bobzhang/images/png"
+
+import {
+  "bobzhang/images",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn decode(BytesView, max_pixels? : Int32) -> @images.Image raise PngError
+
+pub fn decode_config(BytesView) -> @images.Config raise PngError
+
+pub fn encode(@images.Image, level? : CompressionLevel) -> Bytes raise PngError
+
+// Errors
+#derive(@debug.Debug)
+type PngError
+pub fn PngError::to_string(Self) -> String
+pub impl Show for PngError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum CompressionLevel {
+  Default
+  NoCompression
+  BestSpeed
+  BestCompression
+}
+pub fn CompressionLevel::equal(Self, Self) -> Bool
+
+// Type aliases
+
+// Traits

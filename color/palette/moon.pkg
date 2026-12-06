@@ -1,0 +1,8 @@
+import {
+  "moonbitlang/core/builtin",
+  "bobzhang/images/color",
+}
+
+import {
+  "moonbitlang/core/test",
+} for "test"

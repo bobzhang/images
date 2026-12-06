@@ -1,0 +1,213 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "bobzhang/images"
+
+import {
+  "bobzhang/images/color",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn pt(Int32, Int32) -> Point
+
+pub fn rect(Int32, Int32, Int32, Int32) -> Rectangle
+
+// Errors
+
+// Types and methods
+pub(all) struct CMYK {
+  pix : FixedArray[Byte]
+  stride : Int32
+  rect : Rectangle
+}
+pub fn CMYK::at(Self, Int32, Int32) -> @color.CMYK
+pub fn CMYK::new(Rectangle) -> Self
+pub fn CMYK::pix_offset(Self, Int32, Int32) -> Int32
+pub fn CMYK::rgba64_at(Self, Int32, Int32) -> @color.RGBA64
+pub fn CMYK::set(Self, Int32, Int32, @color.CMYK) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ColorModel {
+  RGBA
+  NRGBA
+  RGBA64
+  NRGBA64
+  Gray
+  Gray16
+  Paletted
+  YCbCr
+  CMYK
+}
+pub fn ColorModel::equal(Self, Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Config {
+  width : Int32
+  height : Int32
+  color_model : ColorModel
+}
+pub fn Config::equal(Self, Self) -> Bool
+
+pub(all) struct Gray {
+  pix : FixedArray[Byte]
+  stride : Int32
+  rect : Rectangle
+}
+pub fn Gray::at(Self, Int32, Int32) -> @color.Gray
+pub fn Gray::new(Rectangle) -> Self
+pub fn Gray::pix_offset(Self, Int32, Int32) -> Int32
+pub fn Gray::rgba64_at(Self, Int32, Int32) -> @color.RGBA64
+pub fn Gray::set(Self, Int32, Int32, @color.Gray) -> Unit
+
+pub(all) struct Gray16 {
+  pix : FixedArray[Byte]
+  stride : Int32
+  rect : Rectangle
+}
+pub fn Gray16::at(Self, Int32, Int32) -> @color.Gray16
+pub fn Gray16::new(Rectangle) -> Self
+pub fn Gray16::pix_offset(Self, Int32, Int32) -> Int32
+pub fn Gray16::rgba64_at(Self, Int32, Int32) -> @color.RGBA64
+pub fn Gray16::set(Self, Int32, Int32, @color.Gray16) -> Unit
+
+pub(all) enum Image {
+  RGBA(RGBA)
+  NRGBA(NRGBA)
+  RGBA64(RGBA64)
+  NRGBA64(NRGBA64)
+  Gray(Gray)
+  Gray16(Gray16)
+  Paletted(Paletted)
+  YCbCr(YCbCr)
+  CMYK(CMYK)
+}
+pub fn Image::bounds(Self) -> Rectangle
+pub fn Image::color_model(Self) -> ColorModel
+pub fn Image::height(Self) -> Int32
+pub fn Image::is_opaque(Self) -> Bool
+pub fn Image::rgba64_at(Self, Int32, Int32) -> @color.RGBA64
+pub fn Image::rgba_at(Self, Int32, Int32) -> @color.RGBA
+pub fn Image::to_nrgba(Self) -> NRGBA
+pub fn Image::to_rgba(Self) -> RGBA
+pub fn Image::width(Self) -> Int32
+
+pub(all) struct NRGBA {
+  pix : FixedArray[Byte]
+  stride : Int32
+  rect : Rectangle
+}
+pub fn NRGBA::at(Self, Int32, Int32) -> @color.NRGBA
+pub fn NRGBA::is_opaque(Self) -> Bool
+pub fn NRGBA::new(Rectangle) -> Self
+pub fn NRGBA::pix_offset(Self, Int32, Int32) -> Int32
+pub fn NRGBA::rgba64_at(Self, Int32, Int32) -> @color.RGBA64
+pub fn NRGBA::set(Self, Int32, Int32, @color.NRGBA) -> Unit
+
+pub(all) struct NRGBA64 {
+  pix : FixedArray[Byte]
+  stride : Int32
+  rect : Rectangle
+}
+pub fn NRGBA64::at(Self, Int32, Int32) -> @color.NRGBA64
+pub fn NRGBA64::is_opaque(Self) -> Bool
+pub fn NRGBA64::new(Rectangle) -> Self
+pub fn NRGBA64::pix_offset(Self, Int32, Int32) -> Int32
+pub fn NRGBA64::rgba64_at(Self, Int32, Int32) -> @color.RGBA64
+pub fn NRGBA64::set(Self, Int32, Int32, @color.NRGBA64) -> Unit
+
+pub(all) struct Paletted {
+  pix : FixedArray[Byte]
+  stride : Int32
+  rect : Rectangle
+  palette : @color.Palette
+}
+pub fn Paletted::at(Self, Int32, Int32) -> @color.Color
+pub fn Paletted::color_index_at(Self, Int32, Int32) -> Byte
+pub fn Paletted::is_opaque(Self) -> Bool
+pub fn Paletted::new(Rectangle, @color.Palette) -> Self
+pub fn Paletted::pix_offset(Self, Int32, Int32) -> Int32
+pub fn Paletted::rgba64_at(Self, Int32, Int32) -> @color.RGBA64
+pub fn Paletted::set_color_index(Self, Int32, Int32, Byte) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Point {
+  x : Int32
+  y : Int32
+}
+pub fn Point::add(Self, Self) -> Self
+pub fn Point::div(Self, Int32) -> Self
+pub fn Point::equal(Self, Self) -> Bool
+pub fn Point::in_rect(Self, Rectangle) -> Bool
+pub fn Point::mul(Self, Int32) -> Self
+pub fn Point::sub(Self, Self) -> Self
+
+pub(all) struct RGBA {
+  pix : FixedArray[Byte]
+  stride : Int32
+  rect : Rectangle
+}
+pub fn RGBA::at(Self, Int32, Int32) -> @color.RGBA
+pub fn RGBA::is_opaque(Self) -> Bool
+pub fn RGBA::new(Rectangle) -> Self
+pub fn RGBA::pix_offset(Self, Int32, Int32) -> Int32
+pub fn RGBA::rgba64_at(Self, Int32, Int32) -> @color.RGBA64
+pub fn RGBA::set(Self, Int32, Int32, @color.RGBA) -> Unit
+
+pub(all) struct RGBA64 {
+  pix : FixedArray[Byte]
+  stride : Int32
+  rect : Rectangle
+}
+pub fn RGBA64::at(Self, Int32, Int32) -> @color.RGBA64
+pub fn RGBA64::is_opaque(Self) -> Bool
+pub fn RGBA64::new(Rectangle) -> Self
+pub fn RGBA64::pix_offset(Self, Int32, Int32) -> Int32
+pub fn RGBA64::set(Self, Int32, Int32, @color.RGBA64) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Rectangle {
+  min : Point
+  max : Point
+}
+pub fn Rectangle::add(Self, Point) -> Self
+pub fn Rectangle::canon(Self) -> Self
+pub fn Rectangle::dx(Self) -> Int32
+pub fn Rectangle::dy(Self) -> Int32
+pub fn Rectangle::equal(Self, Self) -> Bool
+pub fn Rectangle::in_rect(Self, Self) -> Bool
+pub fn Rectangle::inset(Self, Int32) -> Self
+pub fn Rectangle::intersect(Self, Self) -> Self
+pub fn Rectangle::is_empty(Self) -> Bool
+pub fn Rectangle::overlaps(Self, Self) -> Bool
+pub fn Rectangle::size(Self) -> Point
+pub fn Rectangle::sub(Self, Point) -> Self
+pub fn Rectangle::union(Self, Self) -> Self
+
+pub(all) struct YCbCr {
+  y : FixedArray[Byte]
+  cb : FixedArray[Byte]
+  cr : FixedArray[Byte]
+  y_stride : Int32
+  c_stride : Int32
+  subsample_ratio : YCbCrSubsampleRatio
+  rect : Rectangle
+}
+pub fn YCbCr::at(Self, Int32, Int32) -> @color.YCbCr
+pub fn YCbCr::c_offset(Self, Int32, Int32) -> Int32
+pub fn YCbCr::new(Rectangle, YCbCrSubsampleRatio) -> Self
+pub fn YCbCr::rgba64_at(Self, Int32, Int32) -> @color.RGBA64
+pub fn YCbCr::y_offset(Self, Int32, Int32) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum YCbCrSubsampleRatio {
+  Ratio444
+  Ratio422
+  Ratio420
+  Ratio440
+  Ratio411
+  Ratio410
+}
+pub fn YCbCrSubsampleRatio::equal(Self, Self) -> Bool
+
+// Type aliases
+
+// Traits

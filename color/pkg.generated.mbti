@@ -1,0 +1,135 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "bobzhang/images/color"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub let black : RGBA
+
+pub fn cmyk_to_rgb(Byte, Byte, Byte, Byte) -> (Byte, Byte, Byte)
+
+pub fn rgb_to_cmyk(Byte, Byte, Byte) -> (Byte, Byte, Byte, Byte)
+
+pub fn rgb_to_ycbcr(Byte, Byte, Byte) -> (Byte, Byte, Byte)
+
+pub let transparent : RGBA
+
+pub let white : RGBA
+
+pub fn ycbcr_to_rgb(Byte, Byte, Byte) -> (Byte, Byte, Byte)
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct CMYK {
+  c : Byte
+  m : Byte
+  y : Byte
+  k : Byte
+}
+pub fn CMYK::equal(Self, Self) -> Bool
+pub fn CMYK::to_rgba64(Self) -> RGBA64
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Color {
+  RGBA(RGBA)
+  RGBA64(RGBA64)
+  NRGBA(NRGBA)
+  NRGBA64(NRGBA64)
+  Gray(Gray)
+  Gray16(Gray16)
+  YCbCr(YCbCr)
+  CMYK(CMYK)
+}
+pub fn Color::equal(Self, Self) -> Bool
+pub fn Color::to_gray(Self) -> Gray
+pub fn Color::to_nrgba(Self) -> NRGBA
+pub fn Color::to_rgba(Self) -> RGBA
+pub fn Color::to_rgba64(Self) -> RGBA64
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Gray {
+  y : Byte
+}
+pub fn Gray::equal(Self, Self) -> Bool
+pub fn Gray::to_rgba64(Self) -> RGBA64
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Gray16 {
+  y : UInt16
+}
+pub fn Gray16::equal(Self, Self) -> Bool
+pub fn Gray16::to_rgba64(Self) -> RGBA64
+
+#derive(Eq, @debug.Debug)
+pub(all) struct NRGBA {
+  r : Byte
+  g : Byte
+  b : Byte
+  a : Byte
+}
+pub fn NRGBA::equal(Self, Self) -> Bool
+pub fn NRGBA::to_rgba64(Self) -> RGBA64
+
+#derive(Eq, @debug.Debug)
+pub(all) struct NRGBA64 {
+  r : UInt16
+  g : UInt16
+  b : UInt16
+  a : UInt16
+}
+pub fn NRGBA64::equal(Self, Self) -> Bool
+pub fn NRGBA64::to_rgba64(Self) -> RGBA64
+
+#derive(Eq, @debug.Debug)
+pub struct Palette {
+  // private fields
+}
+pub fn Palette::at(Self, Int32) -> Color
+pub fn Palette::equal(Self, Self) -> Bool
+pub fn Palette::from_rgba(ArrayView[RGBA]) -> Self
+pub fn Palette::index(Self, Color) -> Int32
+pub fn Palette::index_rgba64(Self, RGBA64) -> Int32
+pub fn Palette::length(Self) -> Int32
+pub fn Palette::new(ArrayView[Color]) -> Self
+pub fn Palette::to_array(Self) -> Array[Color]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RGBA {
+  r : Byte
+  g : Byte
+  b : Byte
+  a : Byte
+}
+pub fn RGBA::equal(Self, Self) -> Bool
+pub fn RGBA::to_rgba64(Self) -> RGBA64
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RGBA64 {
+  r : UInt16
+  g : UInt16
+  b : UInt16
+  a : UInt16
+}
+pub fn RGBA64::equal(Self, Self) -> Bool
+pub fn RGBA64::to_gray(Self) -> Gray
+pub fn RGBA64::to_gray16(Self) -> Gray16
+pub fn RGBA64::to_nrgba(Self) -> NRGBA
+pub fn RGBA64::to_nrgba64(Self) -> NRGBA64
+pub fn RGBA64::to_rgba(Self) -> RGBA
+
+#derive(Eq, @debug.Debug)
+pub(all) struct YCbCr {
+  y : Byte
+  cb : Byte
+  cr : Byte
+}
+pub fn YCbCr::equal(Self, Self) -> Bool
+pub fn YCbCr::to_rgba64(Self) -> RGBA64
+
+// Type aliases
+
+// Traits

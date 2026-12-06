@@ -1,0 +1,14 @@
+import {
+  "moonbitlang/core/builtin",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/debug",
+  "bobzhang/images",
+  "bobzhang/images/color",
+  "bobzhang/images/color/palette",
+  "bobzhang/images/draw",
+  "bobzhang/images/lzw",
+}
+
+import {
+  "moonbitlang/core/test",
+} for "test"

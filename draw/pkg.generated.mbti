@@ -1,0 +1,31 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "bobzhang/images/draw"
+
+import {
+  "bobzhang/images",
+  "bobzhang/images/color",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn draw(@images.RGBA, @images.Rectangle, @images.Image, @images.Point, op? : Op) -> Unit
+
+pub fn draw_mask(@images.RGBA, @images.Rectangle, @images.Image, @images.Point, @images.Image, @images.Point, op? : Op) -> Unit
+
+pub fn draw_paletted(@images.Paletted, @images.Rectangle, @images.Image, @images.Point, dither? : Bool) -> Unit
+
+pub fn draw_uniform(@images.RGBA, @images.Rectangle, @color.RGBA, op? : Op) -> Unit
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Op {
+  Over
+  Src
+}
+pub fn Op::equal(Self, Self) -> Bool
+
+// Type aliases
+
+// Traits
