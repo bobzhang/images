@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "bobzhang/images/color"
 
 import {
@@ -85,9 +85,7 @@ pub fn NRGBA64::equal(Self, Self) -> Bool
 pub fn NRGBA64::to_rgba64(Self) -> RGBA64
 
 #derive(Eq, @debug.Debug)
-pub struct Palette {
-  // private fields
-}
+type Palette
 pub fn Palette::at(Self, Int32) -> Color
 pub fn Palette::equal(Self, Self) -> Bool
 pub fn Palette::from_rgba(ArrayView[RGBA]) -> Self
