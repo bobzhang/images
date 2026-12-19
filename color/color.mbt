@@ -265,8 +265,8 @@ pub fn Color::to_gray(self : Color) -> Gray {
 /// A palette of `Color` entries with nearest-color lookup in Euclidean RGBA
 /// space (matching Go's `image/color.Palette`).
 #derive(Eq, @debug.Debug)
-pub struct Palette {
-  priv colors : FixedArray[Color]
+struct Palette {
+  colors : FixedArray[Color]
 }
 
 ///|
