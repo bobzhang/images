@@ -84,7 +84,7 @@ fn decompress_lsb(
   let prefix = FixedArray::make(MAX_TABLE_SIZE, 0)
   let suffix = FixedArray::make(MAX_TABLE_SIZE, b'\x00')
   let stack = FixedArray::make(MAX_TABLE_SIZE, b'\x00')
-  let out = ByteBuf::new(initial_decode_cap(end - start, max_limit))
+  let out = ByteBuf(initial_decode_cap(end - start, max_limit))
   while true {
     while n_bits < width {
       if pos >= end {
@@ -192,7 +192,7 @@ fn decompress_msb(
   let prefix = FixedArray::make(MAX_TABLE_SIZE, 0)
   let suffix = FixedArray::make(MAX_TABLE_SIZE, b'\x00')
   let stack = FixedArray::make(MAX_TABLE_SIZE, b'\x00')
-  let out = ByteBuf::new(initial_decode_cap(end - start, max_limit))
+  let out = ByteBuf(initial_decode_cap(end - start, max_limit))
   while true {
     while n_bits < width {
       if pos >= end {

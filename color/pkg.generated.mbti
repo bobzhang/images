@@ -86,13 +86,13 @@ pub fn NRGBA64::to_rgba64(Self) -> RGBA64
 
 #derive(Eq, @debug.Debug)
 type Palette
+pub fn Palette::Palette(ArrayView[Color]) -> Self
 pub fn Palette::at(Self, Int32) -> Color
 pub fn Palette::equal(Self, Self) -> Bool
 pub fn Palette::from_rgba(ArrayView[RGBA]) -> Self
 pub fn Palette::index(Self, Color) -> Int32
 pub fn Palette::index_rgba64(Self, RGBA64) -> Int32
 pub fn Palette::length(Self) -> Int32
-pub fn Palette::new(ArrayView[Color]) -> Self
 pub fn Palette::to_array(Self) -> Array[Color]
 
 #derive(Eq, @debug.Debug)

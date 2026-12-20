@@ -854,7 +854,7 @@ pub fn decode(
         _ => cols.push(RGBA({ r, g, b, a: b'\xFF', }))
       }
     }
-    Some(@color.Palette::new(cols))
+    Some(Palette(cols))
   } else {
     None
   }

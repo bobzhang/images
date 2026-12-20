@@ -103,7 +103,7 @@ priv struct ByteBuf {
 }
 
 ///|
-fn ByteBuf::new(capacity : Int32) -> ByteBuf {
+fn ByteBuf::ByteBuf(capacity : Int32) -> ByteBuf {
   { data: FixedArray::make(capacity, b'\x00'), len: 0, }
 }
 

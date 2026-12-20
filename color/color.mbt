@@ -271,7 +271,7 @@ struct Palette {
 
 ///|
 /// Create a `Palette` from an array view of `Color` values.
-pub fn Palette::new(colors : ArrayView[Color]) -> Palette {
+pub fn Palette::Palette(colors : ArrayView[Color]) -> Palette {
   let n = colors.length()
   let arr : FixedArray[Color] = FixedArray::make(n, RGBA(transparent))
   for i = 0; i < n; i = i + 1 {

@@ -58,7 +58,7 @@ priv struct HuffmanTable {
 }
 
 ///|
-fn HuffmanTable::new() -> HuffmanTable {
+fn HuffmanTable::HuffmanTable() -> HuffmanTable {
   {
     n_codes: 0,
     lut: FixedArray::make(1 << LUT_SIZE, 0),
@@ -127,10 +127,10 @@ priv struct Decoder {
 }
 
 ///|
-fn Decoder::new(src : BytesView, max_pixels : Int32) -> Decoder {
+fn Decoder::Decoder(src : BytesView, max_pixels : Int32) -> Decoder {
   let comp = FixedArray::makei(MAX_COMPONENTS, _ => { h: 0, v: 0, c: 0, tq: 0, })
   let huff = FixedArray::makei(MAX_TC + 1, _ => {
-    FixedArray::makei(MAX_TH + 1, _ => HuffmanTable::new())
+    FixedArray::makei(MAX_TH + 1, _ => HuffmanTable())
   })
   let quant = FixedArray::makei(MAX_TQ + 1, _ => FixedArray::make(BLOCK_SIZE, 0))
   {
@@ -1443,7 +1443,7 @@ fn Decoder::run(
 ///|
 /// Decode only the color model and dimensions of a JPEG image.
 pub fn decode_config(input : BytesView) -> @images.Config raise JpegError {
-  let d = Decoder::new(input, DEFAULT_MAX_PIXELS)
+  let d = Decoder(input, DEFAULT_MAX_PIXELS)
   ignore(d.run(true))
   let color_model : @images.ColorModel = match d.n_comp {
     1 => Gray
@@ -1465,7 +1465,7 @@ pub fn decode(
   guard max_pixels > 0 else {
     raise JpegError(Format("max_pixels must be positive"))
   }
-  let d = Decoder::new(input, max_pixels)
+  let d = Decoder(input, max_pixels)
   match d.run(false) {
     Some(img) => img
     None => raise JpegError(Format("missing image data"))

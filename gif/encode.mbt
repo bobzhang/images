@@ -91,7 +91,7 @@ pub fn encode(
         for i = 0; i < num_colors; i = i + 1 {
           cols.push(base.at(i))
         }
-        @color.Palette::new(cols)
+        @color.Palette(cols)
       } else {
         base
       }
