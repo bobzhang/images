@@ -77,7 +77,7 @@ fn compress_lsb(
   let mut bits : UInt32 = 0U
   let mut n_bits : Int32 = 0
   if len == 0 {
-    let out = ByteBuf::new(4)
+    let out = ByteBuf(4)
     bits = bits | (clear << n_bits)
     n_bits += width
     while n_bits >= 8 {
@@ -98,7 +98,7 @@ fn compress_lsb(
     return out.to_bytes()
   }
   let init_cap = (len / 2 + 16).max(32).min(1 << 20)
-  let out = ByteBuf::new(init_cap)
+  let out = ByteBuf(init_cap)
   let table = FixedArray::make(HASH_TABLE_SIZE, INVALID_ENTRY)
   let mut hi = eof
   let mut overflow = clear << 1
@@ -213,7 +213,7 @@ fn compress_msb(
   let mut bits : UInt32 = 0U
   let mut n_bits : Int32 = 0
   if len == 0 {
-    let out = ByteBuf::new(4)
+    let out = ByteBuf(4)
     bits = bits | (clear << (32 - width - n_bits))
     n_bits += width
     while n_bits >= 8 {
@@ -234,7 +234,7 @@ fn compress_msb(
     return out.to_bytes()
   }
   let init_cap = (len / 2 + 16).max(32).min(1 << 20)
-  let out = ByteBuf::new(init_cap)
+  let out = ByteBuf(init_cap)
   let table = FixedArray::make(HASH_TABLE_SIZE, INVALID_ENTRY)
   let mut hi = eof
   let mut overflow = clear << 1

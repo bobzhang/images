@@ -65,7 +65,7 @@ test "active backend MAX_OUTPUT_CAP on native and js" {
 
 ///|
 test "ByteBuf::write_byte guards against output capacity overflow" {
-  let buf = ByteBuf::new(0)
+  let buf = ByteBuf(0)
   buf.len = MAX_OUTPUT_CAP
   let msg = try {
     buf.write_byte(b'\x00')

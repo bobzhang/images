@@ -115,7 +115,7 @@ test "YCbCr negative coordinates across all subsampling ratios" {
 
 ///|
 test "Image::to_nrgba preserves straight-alpha Paletted entries" {
-  let pal = @color.Palette::new([
+  let pal = @color.Palette([
     NRGBA({ r: b'\x12', g: b'\x34', b: b'\x56', a: b'\x00', }),
     NRGBA({ r: b'\xAA', g: b'\xBB', b: b'\xCC', a: b'\x01', }),
   ])

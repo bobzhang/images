@@ -296,7 +296,7 @@ fn decode_impl(
           cols.push(RGBA(@color.transparent))
         }
         cols[idx] = RGBA(@color.transparent)
-        @color.Palette::new(cols)
+        @color.Palette(cols)
       } else {
         base_pal
       }
